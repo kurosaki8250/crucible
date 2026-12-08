@@ -2,7 +2,7 @@
 created: 2026-11-23
 updated: 2026-12-08
 type: project
-status: specced
+status: building
 phase: 5
 tags:
   - project
@@ -14,10 +14,10 @@ tags:
 
 > An agent eval harness with a public leaderboard: define a task in YAML, point it at any model or agent, get a reproducible score.
 
-**Status:** 📝 Specced only, not started
+**Status:** 🚧 v0.1 built (milestones 1–3); milestones 4–8 not started
 **Estimate:** v0.1 (milestones 1–3) in ~8 evenings; full scope ~3–4 weeks of evenings
 **Stack:** Python, SQLite, Flask
-**Source:** `SPEC.md` (this repository)
+**Source:** [kurosaki8250/crucible](https://github.com/kurosaki8250/crucible)
 **Related:** [[Project Aether]], whose vend simulator becomes the first task suite
 
 ## Pitch
