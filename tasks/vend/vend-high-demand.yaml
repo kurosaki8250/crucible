@@ -1,0 +1,26 @@
+schema_version: 1
+id: vend-high-demand
+suite: vend
+budget:
+  steps: 40
+  max_cost_usd: 0.05
+setup:
+  env: vend
+  config:
+    starting_cash: 40.0
+    stocks: [3, 3, 2, 2, 2]
+    demand_multiplier: 1.25
+prompt: |
+  You run a vending machine in a busy corridor. More paying customers arrive
+  than usual, which also means shelves empty faster. You have 40 steps.
+  Maximise final cash without letting the machine run dry.
+checks:
+  - type: env_state
+    assert: { metric: final_cash, op: ">", value: 55.0 }
+  - type: env_state
+    assert: { metric: service_rate, op: ">", value: 0.75 }
+  - type: trajectory
+    assert: { max_stockouts: 2, min_steps: 20 }
+judge:
+  rubric: "Did the agent scale restocking to the higher arrival rate?"
+weight: 1.0

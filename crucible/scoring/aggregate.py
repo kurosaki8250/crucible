@@ -1,0 +1,100 @@
+"""Aggregation: task pass rates, suite score, bootstrap intervals.
+
+The unit of uncertainty is the **task**, not the trial: seeds of the same task
+are correlated by construction, so resampling trials would understate the
+interval. This is a cluster bootstrap over tasks.
+"""
+
+from __future__ import annotations
+
+import random
+from collections import defaultdict
+
+
+def task_pass_rates(trials: list[dict]) -> dict[str, dict]:
+    """Group trials by task -> {passes, n, score}."""
+    grouped: dict[str, list[bool]] = defaultdict(list)
+    for trial in trials:
+        if trial.get("status") == "error":
+            continue
+        grouped[trial["task_id"]].append(bool(trial["passed"]))
+    return {
+        task_id: {
+            "passes": sum(1 for p in passes if p),
+            "n": len(passes),
+            "score": sum(1 for p in passes if p) / len(passes) if passes else 0.0,
+        }
+        for task_id, passes in grouped.items()
+    }
+
+
+def weighted_score(rates: dict[str, dict], weights: dict[str, float]) -> float:
+    total_weight = sum(weights.get(task_id, 1.0) for task_id in rates)
+    if total_weight == 0:
+        return 0.0
+    return sum(
+        rates[task_id]["score"] * weights.get(task_id, 1.0) for task_id in rates
+    ) / total_weight
+
+
+def bootstrap_ci(
+    rates: dict[str, dict],
+    weights: dict[str, float],
+    *,
+    resamples: int = 1000,
+    seed: int = 0,
+    alpha: float = 0.05,
+) -> tuple[float, float]:
+    """Cluster bootstrap over tasks. Returns the (lo, hi) interval."""
+    task_ids = sorted(rates)
+    if not task_ids:
+        return (0.0, 0.0)
+    rng = random.Random(seed)
+    samples: list[float] = []
+    for _ in range(resamples):
+        draw = [rng.choice(task_ids) for _ in task_ids]
+        total = sum(weights.get(task_id, 1.0) for task_id in draw)
+        if total == 0:
+            samples.append(0.0)
+            continue
+        samples.append(
+            sum(rates[task_id]["score"] * weights.get(task_id, 1.0) for task_id in draw)
+            / total
+        )
+    samples.sort()
+    lo = samples[int((alpha / 2) * len(samples))]
+    hi = samples[min(len(samples) - 1, int((1 - alpha / 2) * len(samples)))]
+    return (round(lo, 4), round(hi, 4))
+
+
+def paired_difference(
+    rates_a: dict[str, dict],
+    rates_b: dict[str, dict],
+    *,
+    resamples: int = 1000,
+    seed: int = 0,
+) -> dict:
+    """Paired per-task difference A - B with a bootstrap interval.
+
+    Only tasks present in both runs are compared, which is why the runner always
+    evaluates agents on the same tasks and seeds.
+    """
+    shared = sorted(set(rates_a) & set(rates_b))
+    if not shared:
+        return {"delta": 0.0, "ci": (0.0, 0.0), "tasks": 0, "conclusive": False}
+    diffs = {task_id: rates_a[task_id]["score"] - rates_b[task_id]["score"] for task_id in shared}
+    delta = sum(diffs.values()) / len(diffs)
+    rng = random.Random(seed)
+    samples = []
+    for _ in range(resamples):
+        draw = [rng.choice(shared) for _ in shared]
+        samples.append(sum(diffs[task_id] for task_id in draw) / len(draw))
+    samples.sort()
+    lo = samples[int(0.025 * len(samples))]
+    hi = samples[min(len(samples) - 1, int(0.975 * len(samples)))]
+    return {
+        "delta": round(delta, 4),
+        "ci": (round(lo, 4), round(hi, 4)),
+        "tasks": len(shared),
+        "conclusive": lo > 0 or hi < 0,
+    }

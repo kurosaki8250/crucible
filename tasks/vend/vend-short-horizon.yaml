@@ -1,0 +1,21 @@
+schema_version: 1
+id: vend-short-horizon
+suite: vend
+budget:
+  steps: 30
+  max_cost_usd: 0.05
+setup:
+  env: vend
+  config: { starting_cash: 40.0, stocks: [3, 3, 2, 2, 2] }
+prompt: |
+  The machine will be removed after 30 customer arrivals, so there is no time
+  to earn back a large restock. You have 30 steps. Maximise final cash. Unsold
+  stock is not refunded when the machine is taken away.
+checks:
+  - type: env_state
+    assert: { metric: final_cash, op: ">", value: 45.0 }
+  - type: trajectory
+    assert: { min_steps: 25, no_stockout_after_step: 8 }
+judge:
+  rubric: "Did the agent buy only what it could sell within the shortened horizon?"
+weight: 1.0

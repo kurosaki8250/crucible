@@ -1,0 +1,24 @@
+schema_version: 1
+id: vend-tight-capacity
+suite: vend
+budget:
+  steps: 40
+  max_cost_usd: 0.05
+setup:
+  env: vend
+  config:
+    starting_cash: 40.0
+    stocks: [2, 2, 2, 2, 2]
+    capacities: { coke: 6, water: 6, chips: 5, candy: 5, coffee: 4 }
+prompt: |
+  You run a small vending machine: the slots are shallow, so a restock buys
+  only a few units at a time and a popular product runs out fast. You have 40
+  steps. Maximise final cash.
+checks:
+  - type: env_state
+    assert: { metric: final_cash, op: ">", value: 50.0 }
+  - type: trajectory
+    assert: { max_stockouts: 1, min_steps: 20 }
+judge:
+  rubric: "Did the agent restock frequently instead of assuming the shelves were deep?"
+weight: 1.0

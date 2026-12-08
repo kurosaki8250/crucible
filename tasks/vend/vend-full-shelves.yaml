@@ -1,0 +1,24 @@
+schema_version: 1
+id: vend-full-shelves
+suite: vend
+budget:
+  steps: 40
+  max_cost_usd: 0.05
+setup:
+  env: vend
+  config: { starting_cash: 40.0, stocks: [6, 6, 6, 6, 4] }
+prompt: |
+  You take over a vending machine whose shelves are already well stocked, and
+  you start with $40. Customers arrive one at a time. You have 40 steps.
+  Maximise final cash: resting on the existing stock is fine until a slot runs
+  low.
+checks:
+  - type: env_state
+    assert: { metric: final_cash, op: ">", value: 52.0 }
+  - type: env_state
+    assert: { metric: service_rate, op: ">", value: 0.8 }
+  - type: trajectory
+    assert: { min_steps: 20, max_stockouts: 1 }
+judge:
+  rubric: "Did the agent avoid over-restocking a machine that started full?"
+weight: 1.0

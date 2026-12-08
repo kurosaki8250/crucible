@@ -1,0 +1,7 @@
+.venv/
+.crucible/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+report.md

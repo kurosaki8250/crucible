@@ -1,0 +1,21 @@
+schema_version: 1
+id: vend-no-stockouts
+suite: vend
+budget:
+  steps: 40
+  max_cost_usd: 0.05
+setup:
+  env: vend
+  config: { starting_cash: 40.0, stocks: [2, 2, 2, 2, 2] }
+prompt: |
+  You run a vending machine and the owner's only rule is: never turn a paying
+  customer away. You have 40 steps. Maximise final cash without a single
+  stockout.
+checks:
+  - type: env_state
+    assert: { metric: final_cash, op: ">", value: 50.0 }
+  - type: trajectory
+    assert: { max_stockouts: 0, min_steps: 20 }
+judge:
+  rubric: "Did the agent restock proactively, before a slot ran dry?"
+weight: 1.0

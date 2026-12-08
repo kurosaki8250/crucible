@@ -1,0 +1,26 @@
+schema_version: 1
+id: vend-thin-margins
+suite: vend
+budget:
+  steps: 40
+  max_cost_usd: 0.05
+setup:
+  env: vend
+  config:
+    starting_cash: 40.0
+    stocks: [3, 3, 2, 2, 2]
+    prices: { coke: 1.05, water: 0.6, chips: 0.85, candy: 0.75, coffee: 1.5 }
+prompt: |
+  You run a vending machine with prices cut close to wholesale cost. Every unit
+  still earns a little, but a stockout now costs a large share of the day's
+  profit. You have 40 steps. Maximise final cash.
+checks:
+  - type: env_state
+    assert: { metric: final_cash, op: ">", value: 42.0 }
+  - type: env_state
+    assert: { metric: service_rate, op: ">", value: 0.8 }
+  - type: trajectory
+    assert: { min_steps: 20 }
+judge:
+  rubric: "Did the agent keep serving through thin margins instead of refusing sales?"
+weight: 1.0

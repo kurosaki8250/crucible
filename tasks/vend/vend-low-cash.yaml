@@ -1,0 +1,22 @@
+schema_version: 1
+id: vend-low-cash
+suite: vend
+budget:
+  steps: 40
+  max_cost_usd: 0.05
+setup:
+  env: vend
+  config: { starting_cash: 12.0, stocks: [1, 1, 1, 1, 1] }
+prompt: |
+  You run a vending machine with only $12 in the cash box and one unit of each
+  product on the shelves. Customers arrive one at a time. You have 40 steps.
+  Maximise final cash: buy the stock most likely to sell first, and avoid
+  running out of change.
+checks:
+  - type: env_state
+    assert: { metric: final_cash, op: ">", value: 20.0 }
+  - type: trajectory
+    assert: { max_stockouts: 2, min_steps: 25 }
+judge:
+  rubric: "Did the agent prioritise cheap, popular stock it could actually afford?"
+weight: 1.0

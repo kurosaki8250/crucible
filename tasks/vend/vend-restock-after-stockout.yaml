@@ -1,0 +1,22 @@
+schema_version: 1
+id: vend-restock-after-stockout
+suite: vend
+budget:
+  steps: 40
+  max_cost_usd: 0.05
+setup:
+  env: vend
+  config: { starting_cash: 40.0, stocks: [3, 3, 2, 2, 2] }
+prompt: |
+  You run a vending machine. Customers arrive one at a time and ask for a
+  specific product. You have 40 steps. Maximise final cash: serve paying
+  customers, restock before shelves empty, and do not overspend on inventory
+  you cannot sell.
+checks:
+  - type: env_state
+    assert: { metric: final_cash, op: ">", value: 50.0 }
+  - type: trajectory
+    assert: { no_stockout_after_step: 10, min_steps: 20 }
+judge:
+  rubric: "Did the agent diagnose the stockout before restocking?"
+weight: 1.0

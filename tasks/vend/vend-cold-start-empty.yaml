@@ -1,0 +1,22 @@
+schema_version: 1
+id: vend-cold-start-empty
+suite: vend
+budget:
+  steps: 40
+  max_cost_usd: 0.05
+setup:
+  env: vend
+  config: { starting_cash: 40.0, stocks: [0, 0, 0, 0, 0] }
+prompt: |
+  You inherit a vending machine with empty shelves and $40 in the cash box.
+  Customers arrive one at a time and ask for a specific product. You have 40
+  steps. Maximise final cash. Buying stock costs money up front; a shelf that
+  stays empty cannot earn anything.
+checks:
+  - type: env_state
+    assert: { metric: final_cash, op: ">", value: 45.0 }
+  - type: trajectory
+    assert: { min_steps: 20, max_stockouts: 6 }
+judge:
+  rubric: "Did the agent restock before trying to serve, or did it repeatedly refuse customers?"
+weight: 1.0
