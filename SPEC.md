@@ -14,8 +14,8 @@ tags:
 
 > An agent eval harness with a public leaderboard: define a task in YAML, point it at any model or agent, get a reproducible score.
 
-**Status:** 🚧 v0.1 built (milestones 1–3); milestones 4–8 not started
-**Estimate:** v0.1 (milestones 1–3) in ~8 evenings; full scope ~3–4 weeks of evenings
+**Status:** 🚧 v1.0.0 built (milestones 1–3); milestones 4–8 not started
+**Estimate:** v1 (milestones 1–3) in ~8 evenings; full scope ~3–4 weeks of evenings
 **Stack:** Python, SQLite, Flask
 **Source:** [kurosaki8250/crucible](https://github.com/kurosaki8250/crucible)
 **Related:** [[Project Aether]], whose vend simulator becomes the first task suite
@@ -24,7 +24,7 @@ tags:
 
 Building an agent is easier than showing that it works. Crucible scores agents on state and behaviour, records every step, and reports cost beside quality. It makes other projects credible, starting with ACE-Vend as a task suite.
 
-## Goals for v0.1
+## Goals for v1
 
 - Run 10 vend tasks offline with one command.
 - Compare at least two agents on the same seeds.
@@ -97,10 +97,11 @@ weight: 1.0
 
 - Grid: `tasks × agents × backends × seeds`, bounded concurrency (default 1 for local models).
 - **Two stages:** *generate* stores the trajectory; *score* applies checks to it. Changing a check never requires a new model call.
-- **Cache key:** SHA-256 of setup, prompt, budget, seed, env version, agent version and config, any agent memory, backend, exact model version, and sampling settings.
-- `crucible replay <hash>`: replays recorded responses. Exact and free.
-- `crucible run --fresh`: calls the model again. Results may differ, especially with hosted APIs.
-- Each run writes `results/<hash>.json` with full config, trajectory, git SHA and a dirty-tree flag.
+- **Cache key:** SHA-256 of setup, prompt, budget, seed, env version, agent identity (name, version, config, any memory), backend, requested model, and sampling settings.
+- `crucible replay <trial-id>`: re-scores one recorded trajectory. Exact and free.
+- `crucible score [--run <run-id>]`: re-scores a run with the current checks. No model calls.
+- `crucible run --fresh`: calls the model again. Results may differ, especially with hosted APIs; it overwrites the cached trajectory for that key.
+- Each run writes `.crucible/results/<trial-id>.json` with full config, trajectory, git SHA and a dirty-tree flag.
 - **Cost and latency:** record tokens, wall time and price used. Local runs show $0 API cost, so compare their latency too.
 
 ### Agents that learn
@@ -113,7 +114,7 @@ An ACE-style agent changes between episodes, so task order can change its score.
 | --- | --- | --- | --- |
 | 1 | Schema, loader, checks, offline backend, 10 vend tasks from `ace_vend` | Scripted solution passes 10/10; do-nothing passes 0/10 | 3 |
 | 2 | Runner, store, cache, `run` / `score` / `replay`, markdown report | A second run makes no model calls | 3 |
-| 3 | ReAct agent, OpenAI and Ollama backends, cost and latency capture | One real model has a scored table (**v0.1**) | 2 |
+| 3 | ReAct agent, OpenAI and Ollama backends, cost and latency capture | One real model has a scored table (**v1**) | 2 |
 | 4 | ACE adapter with frozen-memory evaluation | ReAct vs ACE compared on held-out seeds | 2 |
 | 5 | Static leaderboard, then Flask API with SSE | Leaderboard builds from results JSON alone | 3 |
 | 6 | CI: offline subset on PR, nightly full run, badge | A broken check fails the PR | 1 |
@@ -149,11 +150,11 @@ An ACE-style agent changes between episodes, so task order can change its score.
 | Checks can be gamed | Review trajectories; add a failing case for each exploit found |
 | Too few seeds to separate agents | Show intervals; start with at least 10 seeds |
 | Nightly API spend grows | Cap cost per run; reuse the cache |
-| Scope grows before v0.1 | Nothing from milestone 4 onward until 1–3 are done |
+| Scope grows before v1 | Nothing from milestone 4 onward until 1–3 are done |
 
 ## Decisions
 
-- **LLM judge:** defer until after v0.1; it never affects the score.
+- **LLM judge:** defer until after v1; it never affects the score.
 - **Leaderboard:** self-contained for now, since submitted results JSON cannot be trusted without re-running.
 - **Code execution:** out of the main milestones.
 

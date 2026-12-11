@@ -1,6 +1,6 @@
 """Optional LLM judge.
 
-Deliberately *not* part of the score in v0.1: the rubric is recorded with the
+Deliberately *not* part of the score in v1: the rubric is recorded with the
 result and rendered in the report as unrun, so the column exists and nobody
 mistakes it for a deterministic check.
 """

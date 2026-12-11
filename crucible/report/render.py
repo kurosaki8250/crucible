@@ -151,7 +151,9 @@ def render_markdown(
             if not overlap:
                 continue
             agent = row["agent"]
-            diff = paired_difference(by_agent[agent]["rates"], top["rates"])
+            diff = paired_difference(
+                by_agent[agent]["rates"], top["rates"], weights=weight_by_task
+            )
             lo, hi = diff["ci"]
             if diff["conclusive"]:
                 verdict = f"clearly different (paired Δ {diff['delta']:+.2f}, 95% CI {lo:+.2f} to {hi:+.2f})"
@@ -162,7 +164,11 @@ def render_markdown(
     errors = sum(1 for result in results if result.get("status") == "error")
     notes = []
     if errors:
-        notes.append(f"{errors} harness/provider error(s), excluded from scores")
+        scored = len(results) - errors
+        notes.append(
+            f"{errors} harness/provider error(s), excluded from scores "
+            f"({scored}/{len(results)} trials scored)"
+        )
     judged = [result for result in results if result.get("judge")]
     if judged:
         notes.append(

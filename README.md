@@ -3,9 +3,10 @@
 An agent eval harness: define a task in YAML, point it at any model or agent,
 get a reproducible score.
 
-This repository is **v0.1** — milestones 1–3 of [`SPEC.md`](SPEC.md). It runs
+This repository is **v1.0.0** — milestones 1–3 of [`SPEC.md`](SPEC.md). It runs
 end to end offline, with a real ReAct loop, content-addressed caching and
 two-stage generate/score. No API key is required to run the demo or the tests.
+See [`CHANGELOG.md`](CHANGELOG.md) for the v1 changes and the v0.1 baseline.
 
 ```text
 | Agent | Suite | Score | 95% CI        | Passed | Cost | Latency |
@@ -28,6 +29,9 @@ python -m venv .venv
 # re-score the latest run from recorded trajectories; makes no model calls
 .\.venv\Scripts\python.exe -m crucible score --latest
 
+# replay one recorded trial: exact, free, and no model calls
+.\.venv\Scripts\python.exe -m crucible replay <trial-id>
+
 # render a report for any run
 .\.venv\Scripts\python.exe -m crucible report --run <run-id> --out report.md
 ```
@@ -49,7 +53,7 @@ The OpenAI and Ollama clients are small stdlib HTTP calls. They are wired and
 unit-importable but were not exercised against a live API in this repo; only the
 offline path is covered by tests.
 
-## What v0.1 includes
+## What v1 includes
 
 | Milestone | Status | What it means here |
 | --- | --- | --- |
@@ -120,7 +124,7 @@ Rules the implementation enforces:
 1. Copy a YAML file in `tasks/vend/`, change `id`, prompt, config and checks.
 2. Run `python -m crucible run --tasks <id> --seeds 0-2`. The offline reference
    policy is the scripted solution; if it cannot pass, the task is either too
-   hard for v0.1 or the thresholds are wrong.
+   hard for v1 or the thresholds are wrong.
 3. Add the task id to nothing — the suite is discovered from the directory.
 
 Metrics available to `env_state`: everything in `VendEnv.snapshot()`
@@ -138,8 +142,10 @@ The runner is two-stage:
    constructed.
 
 So editing a check re-scores for free (there is a test for exactly that), while
-editing a prompt, config or model regenerates. `--fresh` bypasses the
-trajectory cache.
+editing a prompt, config, agent identity or model regenerates. `--fresh`
+bypasses the trajectory cache and overwrites the cached file for that key;
+results already written keep their embedded copy, so re-scoring them is still
+exact.
 
 Results are written to `.crucible/results/<trial_id>.json` and embed their
 trajectory, full check outcomes, budget status, cost/latency, and the run's git
@@ -156,8 +162,8 @@ the cache key; without a bump, old trajectories would be silently reused.
 - The **95% interval** is a cluster bootstrap over tasks (seeds within a task
   are not independent).
 - **Ranking** is by score; cost breaks exact ties. When intervals overlap, the
-  report computes a paired per-task difference and labels the pair "clearly
-  different" only if that interval excludes zero.
+  report computes a weighted paired per-task difference and labels the pair
+  "clearly different" only if that interval excludes zero.
 
 Harness/provider errors are recorded separately, retried up to
 `Settings.max_retries`, and excluded from the score rather than counted as agent

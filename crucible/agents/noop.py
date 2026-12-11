@@ -7,8 +7,17 @@ from crucible.agents.base import AgentStats
 
 class DoNothingAgent:
     name = "do-nothing"
-    version = "0.1.0"
+    version = "1.0.0"
     config = {}
+
+    @classmethod
+    def identity(cls) -> dict:
+        return {
+            "name": cls.name,
+            "version": cls.version,
+            "config": {},
+            "memory_hash": "",
+        }
 
     def __init__(self) -> None:
         self._stats = AgentStats()

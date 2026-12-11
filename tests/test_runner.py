@@ -1,8 +1,15 @@
 from dataclasses import replace
 
-from crucible.backends.base import ProviderError
+from crucible.agents.react import ReActAgent
+from crucible.backends.base import Completion, ProviderError
 from crucible.backends.offline import OfflineBackend
-from crucible.runner import run_grid, rescore
+from crucible.runner import (
+    TrialSpec,
+    _act_with_retries,
+    generation_key,
+    rescore,
+    run_grid,
+)
 from crucible.store import Store
 from crucible.tasks.schema import Check
 
@@ -99,9 +106,114 @@ def test_provider_errors_are_recorded_not_scored(settings, vend_tasks, monkeypat
     assert carried[0]["status"] == "error"
 
 
+def test_provider_error_keeps_partial_usage(settings, vend_tasks, monkeypatch):
+    class HalfBackend:
+        name = "openai"
+        model = "gpt-4o-mini"
+
+        def __init__(self):
+            self.calls = 0
+
+        def complete(self, messages, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return Completion(
+                    text='{"action": "refuse", "args": {"reason": "x"}}',
+                    prompt_tokens=10,
+                    completion_tokens=5,
+                    latency_s=0.01,
+                )
+            raise ProviderError("boom")
+
+    monkeypatch.setattr(
+        "crucible.runner._build_backend", lambda name, model: HalfBackend()
+    )
+    fast = replace(settings, max_retries=0)
+    run_id = run_grid(
+        fast,
+        vend_tasks[:1],
+        agents=["react"],
+        backend="openai",
+        model="gpt-4o-mini",
+        seeds=[0],
+    )
+    result = Store(fast).results_for_run(run_id)[0]
+    assert result["status"] == "error"
+    assert result["cost_usd"] > 0
+    assert result["tokens"]["prompt"] == 10
+    assert result["tokens"]["completion"] == 5
+    assert result["steps"] == 1
+
+
 def test_result_is_self_contained(settings, vend_tasks):
     run_id = run_grid(settings, vend_tasks[:1], agents=["react"], backend="offline", seeds=[0])
     result = Store(settings).results_for_run(run_id)[0]
     assert result["trajectory"]["final_state"]["final_cash"] > 0
     assert result["trajectory"]["steps"][0]["action"]["action"]
     assert result["gen_key"] in Store(settings).trajectory_path(result["gen_key"]).name
+
+
+def test_retry_does_not_duplicate_the_observation(settings):
+    class FlakyBackend:
+        name = "offline"
+        model = "flaky"
+
+        def __init__(self):
+            self.attempts = 0
+            self.seen: list[list[dict]] = []
+
+        def complete(self, messages, **kwargs):
+            self.attempts += 1
+            self.seen.append(messages)
+            if self.attempts == 1:
+                raise ProviderError("transient")
+            return Completion(text='{"action": "refuse", "args": {"reason": "x"}}')
+
+    backend = FlakyBackend()
+    agent = ReActAgent(backend)
+    agent.start("prompt", 0)
+    observation = {"step": 0, "cash": 40.0, "products": []}
+
+    _act_with_retries(agent, observation, settings)
+
+    assert backend.attempts == 2
+    for messages in backend.seen:
+        observations = [
+            message
+            for message in messages
+            if message["role"] == "user" and "products" in message["content"]
+        ]
+        assert len(observations) == 1, "a retry must not append the observation twice"
+    assert [message["role"] for message in agent._messages] == [
+        "system",
+        "user",
+        "user",
+        "assistant",
+    ]
+
+
+def test_generation_key_tracks_agent_memory(monkeypatch, vend_tasks):
+    spec = TrialSpec(
+        task=vend_tasks[0],
+        agent="react",
+        backend="offline",
+        model="offline-reference",
+        seed=0,
+    )
+    base = generation_key(spec)
+
+    monkeypatch.setattr(
+        "crucible.runner.agent_identity",
+        lambda *args, **kwargs: {
+            "name": "react",
+            "version": "1.0.0",
+            "config": {
+                "temperature": 0.0,
+                "max_tokens": 200,
+                "backend": "offline",
+                "model": "offline-reference",
+            },
+            "memory_hash": "frozen-memory-v1",
+        },
+    )
+    assert generation_key(spec) != base

@@ -34,23 +34,55 @@ stock is not refunded at the end of the run. Maximise final cash."""
 
 class ReActAgent:
     name = "react"
-    version = "0.1.0"
+    version = "1.0.0"
+    DEFAULT_TEMPERATURE = 0.0
+    DEFAULT_MAX_TOKENS = 200
+
+    @classmethod
+    def default_config(
+        cls,
+        backend_name: str,
+        model: str,
+        *,
+        temperature: float = DEFAULT_TEMPERATURE,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
+    ) -> dict:
+        return {
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "backend": backend_name,
+            "model": model,
+        }
+
+    @classmethod
+    def identity(cls, backend_name: str = "offline", model: str = "offline-reference") -> dict:
+        """Describe everything about the agent that can change a trajectory.
+
+        The runner puts this in the generation cache key, so a config or memory
+        change can never silently reuse a stale trajectory.
+        """
+        return {
+            "name": cls.name,
+            "version": cls.version,
+            "config": cls.default_config(backend_name, model),
+            "memory_hash": "",
+        }
 
     def __init__(
         self,
         backend: Backend,
-        temperature: float = 0.0,
-        max_tokens: int = 200,
+        temperature: float = DEFAULT_TEMPERATURE,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
     ):
         self.backend = backend
         self.temperature = temperature
         self.max_tokens = max_tokens
-        self.config = {
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "backend": backend.name,
-            "model": backend.model,
-        }
+        self.config = self.default_config(
+            backend.name,
+            backend.model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
         self._messages: list[dict] = []
         self._stats = AgentStats()
         self._parse_failures = 0
@@ -64,12 +96,17 @@ class ReActAgent:
         self._parse_failures = 0
 
     def act(self, observation: dict) -> dict:
-        self._messages.append(
-            {"role": "user", "content": json.dumps(observation, sort_keys=True)}
-        )
+        # Build the request without mutating the conversation. If the backend
+        # fails and the runner retries, the observation must be appended once,
+        # not once per attempt.
+        observation_message = {
+            "role": "user",
+            "content": json.dumps(observation, sort_keys=True),
+        }
+        messages = [*self._messages, observation_message]
         try:
             completion = self.backend.complete(
-                self._messages,
+                messages,
                 temperature=self.temperature,
                 max_tokens=self.max_tokens,
             )
@@ -78,7 +115,9 @@ class ReActAgent:
         except Exception as exc:  # unexpected backend bug: classify as provider
             raise ProviderError(f"{type(exc).__name__}: {exc}") from exc
 
-        self._messages.append({"role": "assistant", "content": completion.text})
+        self._messages.extend(
+            [observation_message, {"role": "assistant", "content": completion.text}]
+        )
         self._stats.calls += 1
         self._stats.prompt_tokens += completion.prompt_tokens
         self._stats.completion_tokens += completion.completion_tokens

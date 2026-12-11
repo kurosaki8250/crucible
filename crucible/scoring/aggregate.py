@@ -71,24 +71,41 @@ def paired_difference(
     rates_a: dict[str, dict],
     rates_b: dict[str, dict],
     *,
+    weights: dict[str, float] | None = None,
     resamples: int = 1000,
     seed: int = 0,
 ) -> dict:
     """Paired per-task difference A - B with a bootstrap interval.
 
     Only tasks present in both runs are compared, which is why the runner always
-    evaluates agents on the same tasks and seeds.
+    evaluates agents on the same tasks and seeds. Weights match the suite score,
+    so a weighted suite and its comparison cannot disagree about the estimand.
     """
     shared = sorted(set(rates_a) & set(rates_b))
     if not shared:
         return {"delta": 0.0, "ci": (0.0, 0.0), "tasks": 0, "conclusive": False}
+    weights = weights or {}
+
+    def weight(task_id: str) -> float:
+        return float(weights.get(task_id, 1.0))
+
+    total_weight = sum(weight(task_id) for task_id in shared)
+    if total_weight == 0:
+        return {"delta": 0.0, "ci": (0.0, 0.0), "tasks": len(shared), "conclusive": False}
+
     diffs = {task_id: rates_a[task_id]["score"] - rates_b[task_id]["score"] for task_id in shared}
-    delta = sum(diffs.values()) / len(diffs)
+    delta = sum(weight(task_id) * diffs[task_id] for task_id in shared) / total_weight
     rng = random.Random(seed)
     samples = []
     for _ in range(resamples):
         draw = [rng.choice(shared) for _ in shared]
-        samples.append(sum(diffs[task_id] for task_id in draw) / len(draw))
+        draw_weight = sum(weight(task_id) for task_id in draw)
+        if draw_weight == 0:
+            samples.append(0.0)
+            continue
+        samples.append(
+            sum(weight(task_id) * diffs[task_id] for task_id in draw) / draw_weight
+        )
     samples.sort()
     lo = samples[int(0.025 * len(samples))]
     hi = samples[min(len(samples) - 1, int(0.975 * len(samples)))]

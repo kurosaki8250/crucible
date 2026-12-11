@@ -58,3 +58,20 @@ def test_paired_difference_detects_clear_gap():
     diff = paired_difference(good, bad, resamples=200)
     assert diff["delta"] == 1.0
     assert diff["conclusive"]
+
+
+def test_paired_difference_respects_weights():
+    a = task_pass_rates(
+        [
+            {"task_id": "t1", "agent": "a", "passed": True, "status": "ok"},
+            {"task_id": "t2", "agent": "a", "passed": False, "status": "ok"},
+        ]
+    )
+    b = task_pass_rates(
+        [
+            {"task_id": "t1", "agent": "b", "passed": False, "status": "ok"},
+            {"task_id": "t2", "agent": "b", "passed": False, "status": "ok"},
+        ]
+    )
+    assert paired_difference(a, b, resamples=50)["delta"] == 0.5
+    assert paired_difference(a, b, weights={"t1": 3, "t2": 1}, resamples=50)["delta"] == 0.75

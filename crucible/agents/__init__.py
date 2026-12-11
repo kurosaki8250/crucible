@@ -8,8 +8,24 @@ __all__ = [
     "DoNothingAgent",
     "ReActAgent",
     "SYSTEM_PROMPT",
+    "agent_identity",
     "make_agent",
 ]
+
+
+def agent_identity(
+    name: str, *, backend_name: str = "offline", model: str = "offline-reference"
+) -> dict:
+    """Return the cache-key identity for an agent without building a backend.
+
+    Keeping this separate from ``make_agent`` means a cached run never needs an
+    API key just to look up its trajectory.
+    """
+    if name == "react":
+        return ReActAgent.identity(backend_name, model)
+    if name == "do-nothing":
+        return DoNothingAgent.identity()
+    raise ValueError(f"unknown agent {name!r}; expected react or do-nothing")
 
 
 def make_agent(name: str, backend=None, **kwargs) -> Agent:

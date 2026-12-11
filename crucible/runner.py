@@ -19,7 +19,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from crucible.agents import make_agent
+from crucible.agents import agent_identity, make_agent
 from crucible.backends import ProviderError, make_backend
 from crucible.config import REPO_ROOT, Settings
 from crucible.envs import make_env
@@ -35,9 +35,10 @@ DEFAULT_MAX_TOKENS = 200
 
 
 class TrialError(RuntimeError):
-    def __init__(self, kind: str, message: str):
+    def __init__(self, kind: str, message: str, *, partial: dict | None = None):
         super().__init__(message)
         self.kind = kind  # "provider" | "harness"
+        self.partial = partial or {}
 
 
 @dataclass(frozen=True)
@@ -59,12 +60,6 @@ def resolve_model(backend: str, model: str | None) -> str:
     return "none"
 
 
-def _agent_config(agent_name: str) -> dict:
-    if agent_name == "react":
-        return {"temperature": DEFAULT_TEMPERATURE, "max_tokens": DEFAULT_MAX_TOKENS}
-    return {}
-
-
 def generation_key(spec: TrialSpec) -> str:
     env = make_env(spec.task.setup.env)
     return sha256_json(
@@ -79,12 +74,9 @@ def generation_key(spec: TrialSpec) -> str:
             },
             "seed": spec.seed,
             "env_version": env.version,
-            "agent": {
-                "name": spec.agent,
-                "version": _agent_version(spec.agent),
-                "config": _agent_config(spec.agent),
-                "memory_hash": "",
-            },
+            "agent": agent_identity(
+                spec.agent, backend_name=spec.backend, model=spec.model
+            ),
             "backend": {
                 "name": spec.backend,
                 "model": spec.model,
@@ -95,18 +87,6 @@ def generation_key(spec: TrialSpec) -> str:
             },
         }
     )
-
-
-def _agent_version(agent_name: str) -> str:
-    if agent_name == "react":
-        from crucible.agents.react import ReActAgent
-
-        return ReActAgent.version
-    if agent_name == "do-nothing":
-        from crucible.agents.noop import DoNothingAgent
-
-        return DoNothingAgent.version
-    return "0"
 
 
 def _build_backend(name: str, model: str):
@@ -138,6 +118,26 @@ def _git_state() -> dict:
     }
 
 
+def _usage(agent, steps: list[dict], started: float, settings: Settings, spec: TrialSpec) -> dict:
+    stats = agent.stats()
+    price_in, price_out = settings.price(spec.model)
+    cost_usd = (
+        stats.prompt_tokens / 1000.0 * price_in
+        + stats.completion_tokens / 1000.0 * price_out
+    )
+    return {
+        "cost_usd": round(cost_usd, 8),
+        "latency_s": round(stats.latency_s, 4),
+        "wall_s": round(time.perf_counter() - started, 4),
+        "tokens": {
+            "prompt": stats.prompt_tokens,
+            "completion": stats.completion_tokens,
+            "calls": stats.calls,
+        },
+        "steps": len(steps),
+    }
+
+
 def generate(spec: TrialSpec, settings: Settings) -> dict:
     """Run one trial to completion and return its trajectory (no scoring)."""
     task = spec.task
@@ -159,7 +159,13 @@ def generate(spec: TrialSpec, settings: Settings) -> dict:
             timed_out = True
             break
 
-        action = _act_with_retries(agent, observation, settings)
+        try:
+            action = _act_with_retries(agent, observation, settings)
+        except TrialError as exc:
+            # Keep the tokens and wall time spent before the failure so the
+            # error trial can report its real cost instead of zero.
+            exc.partial = _usage(agent, steps, started, settings, spec)
+            raise
         result = env.step(action)
         steps.append(
             {
@@ -173,13 +179,7 @@ def generate(spec: TrialSpec, settings: Settings) -> dict:
         )
         observation = result.observation
 
-    wall_s = time.perf_counter() - started
-    stats = agent.stats()
-    price_in, price_out = settings.price(spec.model)
-    cost_usd = (
-        stats.prompt_tokens / 1000.0 * price_in
-        + stats.completion_tokens / 1000.0 * price_out
-    )
+    usage = _usage(agent, steps, started, settings, spec)
 
     return {
         "task_id": task.id,
@@ -191,15 +191,11 @@ def generate(spec: TrialSpec, settings: Settings) -> dict:
         "steps": steps,
         "final_state": env.snapshot(),
         "timed_out": timed_out,
-        "wall_s": round(wall_s, 4),
-        "tokens": {
-            "prompt": stats.prompt_tokens,
-            "completion": stats.completion_tokens,
-            "calls": stats.calls,
-        },
-        "cost_usd": round(cost_usd, 8),
-        "latency_s": round(stats.latency_s, 4),
-        "agent_version": _agent_version(spec.agent),
+        "wall_s": usage["wall_s"],
+        "tokens": usage["tokens"],
+        "cost_usd": usage["cost_usd"],
+        "latency_s": usage["latency_s"],
+        "agent_version": agent.version,
         "created": utc_now(),
     }
 
@@ -267,6 +263,7 @@ def score_trial(
 def error_trial(
     spec: TrialSpec, error: TrialError, *, run_id: str, gen_key: str
 ) -> dict:
+    partial = error.partial
     return {
         "trial_id": short_hash(
             sha256_json({"gen_key": gen_key, "error": str(error), "run_id": run_id}), 16
@@ -285,11 +282,11 @@ def error_trial(
         "weight": spec.task.weight,
         "checks": [],
         "budget": {"passed": False, "reasons": []},
-        "cost_usd": 0.0,
-        "latency_s": 0.0,
-        "wall_s": 0.0,
-        "tokens": {},
-        "steps": 0,
+        "cost_usd": float(partial.get("cost_usd", 0.0)),
+        "latency_s": float(partial.get("latency_s", 0.0)),
+        "wall_s": float(partial.get("wall_s", 0.0)),
+        "tokens": partial.get("tokens", {}),
+        "steps": int(partial.get("steps", 0)),
         "final_state": {},
         "judge": None,
         "error": {"kind": error.kind, "message": str(error)},
