@@ -9,6 +9,10 @@ from typing import Protocol, runtime_checkable
 class ProviderError(RuntimeError):
     """A model provider failed. Retried, then recorded as a harness error."""
 
+    def __init__(self, message: str, *, fatal: bool = False):
+        super().__init__(message)
+        self.fatal = fatal
+
 
 @dataclass
 class Completion:
@@ -26,6 +30,11 @@ class Backend(Protocol):
     model: str
 
     def complete(
-        self, messages: list[dict], *, temperature: float, max_tokens: int
+        self,
+        messages: list[dict],
+        *,
+        temperature: float,
+        max_tokens: int,
+        timeout_s: float | None = None,
     ) -> Completion:
         ...

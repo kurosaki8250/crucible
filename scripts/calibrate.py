@@ -1,5 +1,5 @@
-from crucible.envs.vend import VendEnv
 from crucible.backends.offline import reference_action
+from crucible.envs.vend import VendEnv
 
 configs = {
     "default": {"max_steps": 40},

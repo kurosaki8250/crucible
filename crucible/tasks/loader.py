@@ -24,7 +24,12 @@ def load_task(path: str | Path) -> Task:
 
 
 def load_suite(tasks_dir: str | Path, suite: str) -> list[Task]:
-    suite_dir = Path(tasks_dir) / suite
+    if suite.startswith((".", "_")):
+        raise TaskError(f"{suite!r}: suite names must not start with '.' or '_'")
+    root = Path(tasks_dir).resolve()
+    suite_dir = (root / suite).resolve()
+    if root != suite_dir and root not in suite_dir.parents:
+        raise TaskError(f"{suite!r}: suite path escapes {root}")
     if not suite_dir.is_dir():
         raise TaskError(f"{suite_dir}: no such suite directory")
     tasks = [load_task(path) for path in sorted(suite_dir.glob("*.yaml"))]
@@ -42,5 +47,9 @@ def load_all(tasks_dir: str | Path) -> dict[str, list[Task]]:
     root = Path(tasks_dir)
     if not root.is_dir():
         raise TaskError(f"{root}: tasks directory not found")
-    suites = [path.name for path in sorted(root.iterdir()) if path.is_dir()]
+    suites = [
+        path.name
+        for path in sorted(root.iterdir())
+        if path.is_dir() and not path.name.startswith((".", "_"))
+    ]
     return {suite: load_suite(root, suite) for suite in suites}

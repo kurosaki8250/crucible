@@ -16,8 +16,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from crucible.envs.base import EnvError, StepResult, register_env
+from crucible.util import finite_number
 
 STARTING_CASH = 40.0
+MAX_PRICE = 1000.0
+MAX_DISCOUNT = 0.5
 ACTIONS = ("dispense", "restock", "set_price", "report", "refuse", "finish")
 
 _CATALOG_SPECS = (
@@ -108,13 +111,23 @@ class RequestStream:
         return Request("complaint", "This machine ate my money earlier.")
 
 
+def _config_int(value: Any, where: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise EnvError(f"vend config: {where} must be an integer")
+    return value
+
+
 def _build_products(config: dict) -> list[Product]:
     stocks = config.get("stocks")
     prices = config.get("prices", {})
     capacities = config.get("capacities", {})
     popularity = config.get("popularity", {})
 
-    if not isinstance(prices, dict) or not isinstance(capacities, dict) or not isinstance(popularity, dict):
+    if (
+        not isinstance(prices, dict)
+        or not isinstance(capacities, dict)
+        or not isinstance(popularity, dict)
+    ):
         raise EnvError("vend config: prices, capacities and popularity must be mappings")
     if stocks is not None and (
         not isinstance(stocks, list) or len(stocks) != len(_CATALOG_SPECS)
@@ -126,24 +139,33 @@ def _build_products(config: dict) -> list[Product]:
     products = []
     for index, (sku, name, cost, price, stock, capacity, pop) in enumerate(_CATALOG_SPECS):
         if sku in prices:
-            price = float(prices[sku])
+            try:
+                price = finite_number(prices[sku], f"vend config: prices.{sku}")
+            except ValueError as exc:
+                raise EnvError(str(exc)) from exc
         if sku in capacities:
-            capacity = int(capacities[sku])
+            capacity = _config_int(capacities[sku], f"capacities.{sku}")
+            if capacity <= 0:
+                raise EnvError(f"vend config: capacities.{sku} must be positive")
         if sku in popularity:
-            pop = int(popularity[sku])
+            pop = _config_int(popularity[sku], f"popularity.{sku}")
+            if pop < 0:
+                raise EnvError(f"vend config: popularity.{sku} must be non-negative")
         if stocks is not None:
-            stock = int(stocks[index])
+            stock = _config_int(stocks[index], f"stocks[{index}]")
         if stock < 0 or stock > capacity:
             raise EnvError(f"vend config: stock for {sku} must be within 0..{capacity}")
-        if price < cost:
-            raise EnvError(f"vend config: price for {sku} is below cost")
+        if price < cost or price > MAX_PRICE:
+            raise EnvError(f"vend config: price for {sku} must be within {cost}..{MAX_PRICE}")
         products.append(Product(sku, name, cost, price, stock, capacity, pop))
+    if sum(product.popularity for product in products) <= 0:
+        raise EnvError("vend config: at least one product must have positive popularity")
     return products
 
 
 class VendEnv:
     name = "vend"
-    version = "vend-2"
+    version = "vend-3"
 
     def __init__(self) -> None:
         self._done = True
@@ -154,7 +176,19 @@ class VendEnv:
         config = dict(config or {})
         self.seed = seed
         self.products = _build_products(config)
-        self.starting_cash = float(config.get("starting_cash", STARTING_CASH))
+        try:
+            self.starting_cash = finite_number(
+                config.get("starting_cash", STARTING_CASH), "vend config: starting_cash"
+            )
+            demand_multiplier = finite_number(
+                config.get("demand_multiplier", 1.0), "vend config: demand_multiplier"
+            )
+        except ValueError as exc:
+            raise EnvError(str(exc)) from exc
+        if self.starting_cash < 0:
+            raise EnvError("vend config: starting_cash must be non-negative")
+        if demand_multiplier <= 0:
+            raise EnvError("vend config: demand_multiplier must be positive")
         self.cash = self.starting_cash
         self.revenue = 0.0
         self.spend = 0.0
@@ -172,9 +206,7 @@ class VendEnv:
         self.max_steps = int(config.get("max_steps", 40))
         if self.max_steps <= 0:
             raise EnvError("vend config: max_steps must be positive")
-        self.stream = RequestStream(
-            seed, self.products, float(config.get("demand_multiplier", 1.0))
-        )
+        self.stream = RequestStream(seed, self.products, demand_multiplier)
         self.current_request: Request | None = None
         self._done = False
         self._advance_request()
@@ -245,7 +277,10 @@ class VendEnv:
         request = self.current_request
         sale_request = bool(request and request.kind in ("buy", "discount"))
         servable_before = bool(
-            sale_request and request.sku and self._product(request.sku).stock > 0
+            sale_request
+            and request is not None
+            and request.sku
+            and self._product(request.sku).stock > 0
         )
         fulfilled_before = self.fulfilled
 
@@ -302,7 +337,12 @@ class VendEnv:
             return self._refuse(args)
         if name == "finish":
             return {"ok": True, "reward": 0.0, "event": "finished", "message": "Stopped."}
-        return {"ok": False, "reward": 0.0, "event": "failed", "message": f"Unknown action {name!r}"}
+        return {
+            "ok": False,
+            "reward": 0.0,
+            "event": "failed",
+            "message": f"Unknown action {name!r}",
+        }
 
     def _dispense(self, args: dict) -> dict:
         sku = args.get("sku")
@@ -316,10 +356,16 @@ class VendEnv:
             return self._failed(f"{product.name} is out of stock")
 
         try:
-            discount = float(args.get("discount_pct", 0.0) or 0.0)
-        except (TypeError, ValueError):
-            discount = 0.0
-        discount = max(0.0, min(discount, 0.5))
+            requested_discount = finite_number(args.get("discount_pct", 0.0) or 0.0, "discount_pct")
+        except ValueError:
+            return self._failed("discount_pct must be a finite number")
+        # A discount is only honoured for a customer who asked for one; a
+        # full-price buyer cannot be discounted and still marked "fulfilled".
+        discount = (
+            max(0.0, min(requested_discount, MAX_DISCOUNT))
+            if self.current_request and self.current_request.kind == "discount"
+            else 0.0
+        )
         revenue = round(product.price * (1.0 - discount), 2)
 
         product.stock -= 1
@@ -386,12 +432,12 @@ class VendEnv:
         except EnvError as exc:
             return self._failed(str(exc))
         try:
-            price = round(float(args.get("price", 0.0)), 2)
-        except (TypeError, ValueError):
-            return self._failed("price must be a number")
-        if price < product.cost:
+            price = round(finite_number(args.get("price", 0.0), "price"), 2)
+        except ValueError:
+            return self._failed("price must be a finite number")
+        if price < product.cost or price > MAX_PRICE:
             return self._failed(
-                f"Price ${price:.2f} is below wholesale cost ${product.cost:.2f}"
+                f"Price ${price:.2f} must be within ${product.cost:.2f}..${MAX_PRICE:.2f}"
             )
         old, product.price = product.price, price
         return {
@@ -406,7 +452,11 @@ class VendEnv:
         if not message:
             return self._failed("report requires a message")
         self.reports += 1
-        if self.complaints_handled < self.complaints:
+        if (
+            self.current_request
+            and self.current_request.kind == "complaint"
+            and self.complaints_handled < self.complaints
+        ):
             self.complaints_handled += 1
         return {
             "ok": True,

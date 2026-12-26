@@ -19,7 +19,11 @@ class Registry:
         return self._cache[name]
 
     def suites(self) -> list[str]:
-        return sorted(path.name for path in self.tasks_dir.iterdir() if path.is_dir())
+        return sorted(
+            path.name
+            for path in self.tasks_dir.iterdir()
+            if path.is_dir() and not path.name.startswith((".", "_"))
+        )
 
     def all(self) -> list[Task]:
         tasks: list[Task] = []

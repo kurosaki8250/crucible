@@ -3,8 +3,8 @@
 Two kinds of artefact live here:
 
 * ``trajectories/<gen_key>.json`` — the expensive half (model calls). Keyed by
-  everything that can change what the model was asked, including checks? No:
-  deliberately *not* checks, so editing a check reuses the trajectory.
+  everything that can change what the model was asked, but deliberately *not*
+  the checks, so editing a check reuses the trajectory.
 * ``results/<trial_id>.json`` — the cheap half (scores). Embeds the trajectory
   so a result is self-contained and reviewable.
 
@@ -14,7 +14,10 @@ SQLite holds an index for fast queries; the JSON files are the source of truth.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from crucible.config import Settings
@@ -53,28 +56,49 @@ class Store:
     def __init__(self, settings: Settings):
         self.settings = settings
         settings.ensure_dirs()
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=5000")
             conn.executescript(_SCHEMA)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.settings.db_path)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=5000")
         return conn
+
+    @staticmethod
+    def _write_json(path: Path, payload: dict) -> None:
+        """Write atomically so an interrupted run cannot corrupt JSON artefacts."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, indent=2, sort_keys=True, allow_nan=False)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
 
     # ------------------------------------------------------------------ runs
 
-    def create_run(self, run_id: str, *, suite: str, agents: list[str], backend: str, meta: dict) -> None:
+    def create_run(
+        self, run_id: str, *, suite: str, agents: list[str], backend: str, meta: dict
+    ) -> None:
         from crucible.util import canonical_json, utc_now
 
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO runs(run_id, created, suite, agents, backend, meta) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (run_id, utc_now(), suite, ",".join(agents), backend, canonical_json(meta)),
             )
+            conn.commit()
 
     def latest_run_id(self) -> str | None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT run_id FROM runs ORDER BY created DESC, rowid DESC LIMIT 1"
             ).fetchone()
@@ -83,7 +107,7 @@ class Store:
     def run_meta(self, run_id: str) -> dict | None:
         from crucible.util import extract_json
 
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
         if row is None:
             return None
@@ -101,7 +125,7 @@ class Store:
 
     def save_trajectory(self, gen_key: str, trajectory: dict) -> Path:
         path = self.trajectory_path(gen_key)
-        path.write_text(json.dumps(trajectory, indent=2, sort_keys=True), encoding="utf-8")
+        self._write_json(path, trajectory)
         return path
 
     def load_trajectory(self, gen_key: str) -> dict | None:
@@ -117,8 +141,8 @@ class Store:
 
     def save_result(self, result: dict) -> Path:
         path = self.result_path(result["trial_id"])
-        path.write_text(json.dumps(result, indent=2, sort_keys=True), encoding="utf-8")
-        with self._connect() as conn:
+        self._write_json(path, result)
+        with closing(self._connect()) as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO trials(trial_id, run_id, gen_key, task_id, suite, "
                 "agent, backend, model, seed, status, passed, cost_usd, latency_s, created) "
@@ -140,6 +164,7 @@ class Store:
                     result["created"],
                 ),
             )
+            conn.commit()
         return path
 
     def load_result(self, trial_id: str) -> dict | None:
@@ -149,7 +174,7 @@ class Store:
         return json.loads(path.read_text(encoding="utf-8"))
 
     def results_for_run(self, run_id: str) -> list[dict]:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT trial_id FROM trials WHERE run_id = ? ORDER BY task_id, agent, seed",
                 (run_id,),

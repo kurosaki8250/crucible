@@ -4,21 +4,60 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crucible"
-version = "1.0.0"
+version = "1.1.0"
 description = "An agent eval harness: define a task in YAML, point it at any model or agent, get a reproducible score."
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = ["pyyaml>=6.0"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+    "mypy>=1.10",
+    "types-PyYAML>=6.0",
+    "build>=1.2",
+]
+
+[project.urls]
+Homepage = "https://github.com/kurosaki8250/crucible"
+Repository = "https://github.com/kurosaki8250/crucible"
+Issues = "https://github.com/kurosaki8250/crucible/issues"
+Changelog = "https://github.com/kurosaki8250/crucible/blob/main/CHANGELOG.md"
 
 [project.scripts]
 crucible = "crucible.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["crucible*"]
+include = ["crucible*", "tasks*"]
+
+[tool.setuptools.package-data]
+tasks = ["vend/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_unused_ignores = true
+warn_redundant_casts = true
+check_untyped_defs = true

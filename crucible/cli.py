@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 from pathlib import Path
 
 from crucible.config import get_settings
+from crucible.envs import EnvError
 from crucible.report.render import render_markdown
 from crucible.runner import TrialError, rescore, run_grid
 from crucible.store import Store
 from crucible.tasks.registry import Registry
 from crucible.tasks.schema import TaskError
-from crucible.util import parse_seeds, short_hash
+from crucible.util import parse_seeds
 
 
 def _split(value: str | None) -> list[str]:
@@ -22,7 +24,9 @@ def _split(value: str | None) -> list[str]:
 
 
 def _progress(result: dict, index: int, total: int) -> None:
-    mark = "PASS" if result.get("passed") else ("ERR " if result.get("status") == "error" else "fail")
+    mark = (
+        "PASS" if result.get("passed") else ("ERR " if result.get("status") == "error" else "fail")
+    )
     detail = (
         f"${result.get('cost_usd', 0):.4f} {result.get('latency_s', 0):.2f}s"
         if result.get("status") != "error"
@@ -90,7 +94,7 @@ def _score(args: argparse.Namespace, *, replay: bool) -> int:
         )
 
     if replay:
-        source = args.trial_id or args.run or "latest"
+        source = args.trial_id or f"run {args.run or 'latest'}"
         print(f"replaying recorded trajectory from {source} (no model calls)", file=sys.stderr)
 
     new_run = rescore(
@@ -183,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.func(args)
-    except (TaskError, TrialError, ValueError, FileNotFoundError) as exc:
+    except (TaskError, TrialError, EnvError, ValueError, FileNotFoundError, sqlite3.Error) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

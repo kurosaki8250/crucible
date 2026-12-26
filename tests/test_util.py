@@ -22,7 +22,8 @@ def test_extract_json_handles_bare_fenced_and_prose():
     payload = {"action": "dispense", "args": {"sku": "coke"}}
     assert extract_json('{"action": "dispense", "args": {"sku": "coke"}}') == payload
     assert extract_json('```json\n{"action": "dispense", "args": {"sku": "coke"}}\n```') == payload
-    assert extract_json('Sure, here you go:\n{"action": "dispense", "args": {"sku": "coke"}}\nThanks!') == payload
+    prose = 'Sure, here you go:\n{"action": "dispense", "args": {"sku": "coke"}}\nThanks!'
+    assert extract_json(prose) == payload
     assert extract_json(payload) is payload
 
 

@@ -1,8 +1,8 @@
 ---
 created: 2026-11-23
-updated: 2026-12-08
+updated: 2026-12-27
 type: project
-status: building
+status: v1-hardened
 phase: 5
 tags:
   - project
@@ -14,9 +14,9 @@ tags:
 
 > An agent eval harness with a public leaderboard: define a task in YAML, point it at any model or agent, get a reproducible score.
 
-**Status:** 🚧 v1.0.0 built (milestones 1–3); milestones 4–8 not started
+**Status:** ✅ v1.1.0 built (milestones 1–3 + Phase 0 hardening); milestones 4–8 not started
 **Estimate:** v1 (milestones 1–3) in ~8 evenings; full scope ~3–4 weeks of evenings
-**Stack:** Python, SQLite, Flask
+**Stack:** Python 3.10+, SQLite, stdlib HTTP (Flask planned for milestone 5)
 **Source:** [kurosaki8250/crucible](https://github.com/kurosaki8250/crucible)
 **Related:** [[Project Aether]], whose vend simulator becomes the first task suite
 
@@ -88,8 +88,8 @@ weight: 1.0
 - **Trial** (one task, one seed): passes only if all checks pass within budget.
 - **Task score:** pass rate across seeds.
 - **Suite score:** weighted mean of task scores.
-- **Uncertainty:** 95% bootstrap interval; compare agents on the same tasks and seeds.
-- **Ranking:** by score. Overlapping intervals are marked "not clearly different"; use the paired difference to decide. Cost breaks exact ties.
+- **Uncertainty:** 95% hierarchical bootstrap interval (resample tasks, then draw a Jeffreys-smoothed Beta posterior and resample seeds within each task); compare agents on the same tasks and seeds.
+- **Ranking:** by score. Paired per-task differences (top − other) are always reported and labelled "clearly better", "clearly worse" or "not clearly different". Cost breaks exact ties.
 - **Errors:** harness or provider failures are recorded separately and retried, not counted as agent failures.
 - **LLM judge:** a separate, flagged column.
 
@@ -97,7 +97,7 @@ weight: 1.0
 
 - Grid: `tasks × agents × backends × seeds`, bounded concurrency (default 1 for local models).
 - **Two stages:** *generate* stores the trajectory; *score* applies checks to it. Changing a check never requires a new model call.
-- **Cache key:** SHA-256 of setup, prompt, budget, seed, env version, agent identity (name, version, config, any memory), backend, requested model, and sampling settings.
+- **Cache key:** SHA-256 of setup, prompt, budget, seed, env version, agent identity (name, version, source hash, config, any memory), backend, requested model, and sampling settings.
 - `crucible replay <trial-id>`: re-scores one recorded trajectory. Exact and free.
 - `crucible score [--run <run-id>]`: re-scores a run with the current checks. No model calls.
 - `crucible run --fresh`: calls the model again. Results may differ, especially with hosted APIs; it overwrites the cached trajectory for that key.
@@ -112,6 +112,7 @@ An ACE-style agent changes between episodes, so task order can change its score.
 
 | # | Deliverable | Done when | Est. (evenings) |
 | --- | --- | --- | --- |
+| 0 | Correctness, packaging and CI hardening (v1.1.0) | Wheel ships tasks; ruff/mypy/pytest/CI green; finite-number and integrity checks | 1 |
 | 1 | Schema, loader, checks, offline backend, 10 vend tasks from `ace_vend` | Scripted solution passes 10/10; do-nothing passes 0/10 | 3 |
 | 2 | Runner, store, cache, `run` / `score` / `replay`, markdown report | A second run makes no model calls | 3 |
 | 3 | ReAct agent, OpenAI and Ollama backends, cost and latency capture | One real model has a scored table (**v1**) | 2 |

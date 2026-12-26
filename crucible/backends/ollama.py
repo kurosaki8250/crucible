@@ -25,9 +25,15 @@ class OllamaBackend:
         if not self.base_url.startswith("http"):
             self.base_url = f"http://{self.base_url}"
         self.timeout_s = timeout_s
+        self.last_model = self.model
 
     def complete(
-        self, messages: list[dict], *, temperature: float = 0.0, max_tokens: int = 200
+        self,
+        messages: list[dict],
+        *,
+        temperature: float = 0.0,
+        max_tokens: int = 200,
+        timeout_s: float | None = None,
     ) -> Completion:
         payload = {
             "model": self.model,
@@ -41,13 +47,17 @@ class OllamaBackend:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
+        effective_timeout = (
+            min(self.timeout_s, timeout_s) if timeout_s is not None else self.timeout_s
+        )
         started = time.perf_counter()
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+            with urllib.request.urlopen(request, timeout=max(0.1, effective_timeout)) as response:
                 body = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:500]
-            raise ProviderError(f"Ollama HTTP {exc.code}: {detail}") from exc
+            fatal = 400 <= exc.code < 500 and exc.code not in (408, 429)
+            raise ProviderError(f"Ollama HTTP {exc.code}: {detail}", fatal=fatal) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise ProviderError(
                 f"Ollama request failed: {exc}. Is `ollama serve` running?"
@@ -57,6 +67,7 @@ class OllamaBackend:
 
         latency = time.perf_counter() - started
         message = body.get("message") or {}
+        self.last_model = body.get("model", self.model)
         return Completion(
             text=message.get("content", ""),
             prompt_tokens=int(body.get("prompt_eval_count", 0)),

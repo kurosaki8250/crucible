@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from crucible.tasks.schema import Check, Task, VALID_OPS
+from crucible.tasks.schema import Check, Task
 
 _OPS = {
     ">": lambda a, b: a > b,

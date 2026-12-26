@@ -3,11 +3,11 @@ from crucible.agents.noop import DoNothingAgent
 from crucible.agents.react import SYSTEM_PROMPT, ReActAgent
 
 __all__ = [
+    "SYSTEM_PROMPT",
     "Agent",
     "AgentStats",
     "DoNothingAgent",
     "ReActAgent",
-    "SYSTEM_PROMPT",
     "agent_identity",
     "make_agent",
 ]

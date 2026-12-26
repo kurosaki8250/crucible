@@ -37,6 +37,25 @@ def weighted_score(rates: dict[str, dict], weights: dict[str, float]) -> float:
     ) / total_weight
 
 
+def _draw_score(rng: random.Random, entry: dict, seed_variance: bool) -> float:
+    """Draw a task's pass rate with seed-level uncertainty.
+
+    First draw a pass probability from a Jeffreys-smoothed Beta posterior over
+    the observed ``passes/n``, then resample ``n`` Bernoulli seeds from it. This
+    prevents a small all-pass or all-fail sample from producing a spurious zero
+    width interval, while staying dependency-free on Python 3.10+.
+    """
+    observed = float(entry["score"])
+    if not seed_variance:
+        return observed
+    n = int(entry.get("n", 0))
+    if n <= 0:
+        return observed
+    passes = int(entry.get("passes", round(observed * n)))
+    probability = rng.betavariate(passes + 0.5, n - passes + 0.5)
+    return sum(1 for _ in range(n) if rng.random() < probability) / n
+
+
 def bootstrap_ci(
     rates: dict[str, dict],
     weights: dict[str, float],
@@ -44,8 +63,9 @@ def bootstrap_ci(
     resamples: int = 1000,
     seed: int = 0,
     alpha: float = 0.05,
+    seed_variance: bool = True,
 ) -> tuple[float, float]:
-    """Cluster bootstrap over tasks. Returns the (lo, hi) interval."""
+    """Hierarchical bootstrap: resample tasks, then seeds within each task."""
     task_ids = sorted(rates)
     if not task_ids:
         return (0.0, 0.0)
@@ -58,7 +78,11 @@ def bootstrap_ci(
             samples.append(0.0)
             continue
         samples.append(
-            sum(rates[task_id]["score"] * weights.get(task_id, 1.0) for task_id in draw)
+            sum(
+                _draw_score(rng, rates[task_id], seed_variance)
+                * weights.get(task_id, 1.0)
+                for task_id in draw
+            )
             / total
         )
     samples.sort()
@@ -74,6 +98,7 @@ def paired_difference(
     weights: dict[str, float] | None = None,
     resamples: int = 1000,
     seed: int = 0,
+    seed_variance: bool = True,
 ) -> dict:
     """Paired per-task difference A - B with a bootstrap interval.
 
@@ -104,7 +129,15 @@ def paired_difference(
             samples.append(0.0)
             continue
         samples.append(
-            sum(weight(task_id) * diffs[task_id] for task_id in draw) / draw_weight
+            sum(
+                weight(task_id)
+                * (
+                    _draw_score(rng, rates_a[task_id], seed_variance)
+                    - _draw_score(rng, rates_b[task_id], seed_variance)
+                )
+                for task_id in draw
+            )
+            / draw_weight
         )
     samples.sort()
     lo = samples[int(0.025 * len(samples))]

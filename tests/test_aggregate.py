@@ -43,16 +43,20 @@ def test_paired_difference_is_zero_for_identical_runs():
 
 
 def test_paired_difference_detects_clear_gap():
+    # Ten seeds per task: with only one seed per task, the same 4/4 vs 0/4
+    # result is not conclusive under a hierarchical bootstrap.
     good = task_pass_rates(
         [
             {"task_id": task_id, "agent": "a", "passed": True, "status": "ok"}
             for task_id in ("t1", "t2", "t3", "t4")
+            for _ in range(10)
         ]
     )
     bad = task_pass_rates(
         [
             {"task_id": task_id, "agent": "b", "passed": False, "status": "ok"}
             for task_id in ("t1", "t2", "t3", "t4")
+            for _ in range(10)
         ]
     )
     diff = paired_difference(good, bad, resamples=200)

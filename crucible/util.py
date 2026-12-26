@@ -4,19 +4,41 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from datetime import datetime, timezone
 from typing import Any
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+MAX_SEEDS = 1000
+
+
+class JSONParseError(ValueError):
+    """Raised when a JSON document contains non-standard constants."""
+
+
+def _reject_constant(value: str) -> Any:
+    raise JSONParseError(f"invalid JSON constant {value!r}; numbers must be finite")
 
 
 def canonical_json(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), default=str, allow_nan=False
+    )
 
 
 def sha256_json(value: Any) -> str:
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def finite_number(value: Any, where: str = "value") -> float:
+    """Convert to a finite float or raise ValueError (rejects NaN and inf)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{where}: must be a number, got {value!r}")
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(f"{where}: must be finite, got {value!r}")
+    return result
 
 
 def utc_now() -> str:
@@ -52,8 +74,8 @@ def extract_json(text: Any) -> dict | None:
 
     for candidate in candidates:
         try:
-            parsed = json.loads(candidate)
-        except (json.JSONDecodeError, TypeError):
+            parsed = json.loads(candidate, parse_constant=_reject_constant)
+        except (json.JSONDecodeError, JSONParseError, TypeError):
             continue
         if isinstance(parsed, dict):
             return parsed
@@ -68,13 +90,16 @@ def parse_seeds(spec: str) -> list[int]:
         first, last = int(start), int(end)
         if first < 0 or last < first:
             raise ValueError(f"invalid seed range {spec!r}")
-        return list(range(first, last + 1))
-    if "," in spec:
+        seeds = list(range(first, last + 1))
+    elif "," in spec:
         seeds = [int(part) for part in spec.split(",") if part.strip()]
         if any(seed < 0 for seed in seeds):
             raise ValueError("seeds must be non-negative")
-        return seeds
-    count = int(spec)
-    if count <= 0:
-        raise ValueError("seed count must be positive")
-    return list(range(count))
+    else:
+        count = int(spec)
+        if count <= 0:
+            raise ValueError("seed count must be positive")
+        seeds = list(range(count))
+    if len(seeds) > MAX_SEEDS:
+        raise ValueError(f"too many seeds ({len(seeds)}); maximum is {MAX_SEEDS}")
+    return seeds

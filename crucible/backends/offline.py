@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 
 from crucible.backends.base import Completion
-from crucible.util import extract_json
 
 
 def _last_observation(messages: list[dict]) -> dict:
@@ -104,9 +103,15 @@ class OfflineBackend:
         self.restock_below = restock_below
         self.restock_target = restock_target
         self.calls = 0
+        self.last_model = self.model
 
     def complete(
-        self, messages: list[dict], *, temperature: float = 0.0, max_tokens: int = 200
+        self,
+        messages: list[dict],
+        *,
+        temperature: float = 0.0,
+        max_tokens: int = 200,
+        timeout_s: float | None = None,
     ) -> Completion:
         self.calls += 1
         observation = _last_observation(messages)
@@ -129,7 +134,14 @@ class OfflineBackend:
 class DoNothingBackend(OfflineBackend):
     """Offline backend whose scripted solution is to stop immediately."""
 
-    def complete(self, messages: list[dict], *, temperature: float = 0.0, max_tokens: int = 200) -> Completion:
+    def complete(
+        self,
+        messages: list[dict],
+        *,
+        temperature: float = 0.0,
+        max_tokens: int = 200,
+        timeout_s: float | None = None,
+    ) -> Completion:
         self.calls += 1
         return Completion(
             text='{"action": "finish", "args": {}}',

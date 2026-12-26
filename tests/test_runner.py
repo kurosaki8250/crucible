@@ -60,7 +60,9 @@ def test_changing_a_check_does_not_regenerate(settings, vend_tasks, monkeypatch)
 
 def test_rescore_makes_no_model_calls(settings, vend_tasks, monkeypatch):
     calls = _count_calls(monkeypatch)
-    original_run = run_grid(settings, vend_tasks[:2], agents=["react"], backend="offline", seeds=[0])
+    original_run = run_grid(
+        settings, vend_tasks[:2], agents=["react"], backend="offline", seeds=[0]
+    )
     calls["n"] = 0
 
     rescored = rescore(settings, run_id=original_run)

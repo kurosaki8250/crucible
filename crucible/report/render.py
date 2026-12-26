@@ -34,9 +34,10 @@ def _group(results: list[dict]) -> dict[tuple[str, str], list[dict]]:
 def summary_rows(results: list[dict], *, resamples: int = 1000) -> list[dict]:
     """Rows used by the markdown table (also handy for tests)."""
     weights = {result["task_id"]: float(result.get("weight", 1.0)) for result in results}
-    rows = []
+    rows: list[dict] = []
     for (agent, suite), group in _group(results).items():
         usable = [result for result in group if result.get("status") != "error"]
+        errored = [result for result in group if result.get("status") == "error"]
         rates = task_pass_rates(usable)
         score = weighted_score(rates, weights)
         lo, hi = bootstrap_ci(rates, weights, resamples=resamples)
@@ -55,7 +56,13 @@ def summary_rows(results: list[dict], *, resamples: int = 1000) -> list[dict]:
                 "ci": (lo, hi),
                 "passes": passes,
                 "trials": len(usable),
-                "errors": len(group) - len(usable),
+                "errors": len(errored),
+                "error_cost": sum(float(result.get("cost_usd", 0.0)) for result in errored),
+                "unpriced": sum(
+                    1
+                    for result in usable
+                    if result.get("pricing", "unknown") == "unknown"
+                ),
                 "cost": cost,
                 "latency": latency,
                 "rates": rates,
@@ -87,7 +94,14 @@ def render_markdown(
         git = meta.get("git") or {}
         bits = []
         if seeds:
-            bits.append(f"seeds {seeds[0]}-{seeds[-1]}" if len(seeds) > 1 else f"seed {seeds[0]}")
+            unique = sorted(set(seeds))
+            contiguous = unique == list(range(unique[0], unique[-1] + 1))
+            if len(unique) == 1:
+                bits.append(f"seed {unique[0]}")
+            elif contiguous:
+                bits.append(f"seeds {unique[0]}-{unique[-1]}")
+            else:
+                bits.append("seeds " + ",".join(str(seed) for seed in unique))
         if meta.get("tasks"):
             bits.append(f"{len(meta['tasks'])} tasks")
         if meta.get("model"):
@@ -137,37 +151,47 @@ def render_markdown(
             else:
                 passed = sum(1 for result in group if result["passed"])
                 cells.append(f"{passed}/{len(group)}")
-        lines.append(f"| {task_id} | {weight_by_task.get(task_id, 1.0):g} | " + " | ".join(cells) + " |")
+        weight = weight_by_task.get(task_id, 1.0)
+        lines.append(f"| {task_id} | {weight:g} | " + " | ".join(cells) + " |")
 
-    # Ranking rule: intervals decide, paired difference settles overlaps.
+    # Ranking rule: score then cost; paired difference (top - other) settles
+    # comparisons within the top agent's suite.
     if len(rows) > 1:
-        lines += ["", "### Comparisons", ""]
-        by_agent = {row["agent"]: row for row in rows if row["suite"] == rows[0]["suite"]}
-        top = rows[0]
-        for row in rows[1:]:
-            if row["suite"] != top["suite"]:
-                continue
-            overlap = max(row["ci"][0], top["ci"][0]) <= min(row["ci"][1], top["ci"][1])
-            if not overlap:
-                continue
-            agent = row["agent"]
-            diff = paired_difference(
-                by_agent[agent]["rates"], top["rates"], weights=weight_by_task
-            )
-            lo, hi = diff["ci"]
-            if diff["conclusive"]:
-                verdict = f"clearly different (paired Δ {diff['delta']:+.2f}, 95% CI {lo:+.2f} to {hi:+.2f})"
-            else:
-                verdict = f"not clearly different (paired Δ {diff['delta']:+.2f}, 95% CI {lo:+.2f} to {hi:+.2f})"
-            lines.append(f"- **{top['agent']} vs {agent}:** {verdict}")
+        suite_rows = [row for row in rows if row["suite"] == rows[0]["suite"]]
+        if len(suite_rows) > 1:
+            lines += ["", "### Comparisons", ""]
+            top = suite_rows[0]
+            for row in suite_rows[1:]:
+                diff = paired_difference(top["rates"], row["rates"], weights=weight_by_task)
+                lo, hi = diff["ci"]
+                label = (
+                    "clearly better"
+                    if lo > 0
+                    else ("clearly worse" if hi < 0 else "not clearly different")
+                )
+                verdict = (
+                    f"{label} (paired Δ {diff['delta']:+.2f}, "
+                    f"95% CI {lo:+.2f} to {hi:+.2f})"
+                )
+                lines.append(f"- **{top['agent']} vs {row['agent']}:** {verdict}")
 
     errors = sum(1 for result in results if result.get("status") == "error")
+    unpriced = sum(row["unpriced"] for row in rows)
+    error_cost = sum(row["error_cost"] for row in rows)
     notes = []
     if errors:
         scored = len(results) - errors
-        notes.append(
+        note = (
             f"{errors} harness/provider error(s), excluded from scores "
             f"({scored}/{len(results)} trials scored)"
+        )
+        if error_cost > 0:
+            note += f"; ${error_cost:.4f} spent on errored trials"
+        notes.append(note)
+    if unpriced:
+        notes.append(
+            f"{unpriced} trial(s) used an unpriced model ($0 cost shown); "
+            "cost ranking is not meaningful for those rows"
         )
     judged = [result for result in results if result.get("judge")]
     if judged:

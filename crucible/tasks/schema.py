@@ -11,11 +11,19 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from crucible.envs import registered_envs
+from crucible.util import finite_number
+
 SUPPORTED_SCHEMA_VERSIONS = (1,)
 VALID_CHECK_TYPES = ("env_state", "trajectory")
 VALID_OPS = (">", ">=", "<", "<=", "==", "!=")
+_TOP_LEVEL_KEYS = {
+    "schema_version", "id", "suite", "budget", "setup", "prompt",
+    "checks", "weight", "judge",
+}
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
+_SUITE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 
 
 class TaskError(ValueError):
@@ -106,9 +114,17 @@ def _require(mapping: dict, key: str, kind: type, where: str) -> Any:
 
 
 def _number(value: Any, where: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TaskError(f"{where}: must be a number, got {value!r}")
-    return float(value)
+    try:
+        return finite_number(value, where)
+    except ValueError as exc:
+        raise TaskError(f"{where}: {exc}") from exc
+
+
+def _nonnegative_number(value: Any, where: str) -> float:
+    result = _number(value, where)
+    if result < 0:
+        raise TaskError(f"{where}: must be non-negative, got {value!r}")
+    return result
 
 
 def _positive_int(value: Any, where: str) -> int:
@@ -131,9 +147,13 @@ def _parse_check(raw: Any, index: int, where: str) -> Check:
         raise TaskError(f"{label}: 'assert' must not be empty")
 
     if check_type == "env_state":
-        missing = {"metric", "op", "value"} - set(assertion)
+        expected_keys = {"metric", "op", "value"}
+        missing = expected_keys - set(assertion)
         if missing:
             raise TaskError(f"{label}: env_state assert needs {sorted(missing)}")
+        unknown = set(assertion) - expected_keys
+        if unknown:
+            raise TaskError(f"{label}: unknown env_state keys {sorted(unknown)}")
         if not isinstance(assertion["metric"], str) or not assertion["metric"]:
             raise TaskError(f"{label}: metric must be a non-empty string")
         if assertion["op"] not in VALID_OPS:
@@ -151,7 +171,7 @@ def _parse_check(raw: Any, index: int, where: str) -> Check:
                 if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                     raise TaskError(f"{label}.{key}: must be a non-negative integer")
             elif key == "max_stockouts":
-                _number(value, f"{label}.{key}")
+                _nonnegative_number(value, f"{label}.{key}")
             else:
                 _positive_int(value, f"{label}.{key}")
     return Check(type=check_type, assert_=dict(assertion))
@@ -160,6 +180,9 @@ def _parse_check(raw: Any, index: int, where: str) -> Check:
 def task_from_dict(raw: dict, source: str = "<dict>") -> Task:
     if not isinstance(raw, dict):
         raise TaskError(f"{source}: task must be a mapping")
+    unknown_top = set(raw) - _TOP_LEVEL_KEYS
+    if unknown_top:
+        raise TaskError(f"{source}: unknown top-level keys {sorted(unknown_top)}")
 
     version = raw.get("schema_version")
     if version not in SUPPORTED_SCHEMA_VERSIONS:
@@ -174,6 +197,8 @@ def task_from_dict(raw: dict, source: str = "<dict>") -> Task:
             f"{source}: id {task_id!r} must be lowercase kebab-case, 3-64 chars"
         )
     suite = _require(raw, "suite", str, source)
+    if not _SUITE_RE.match(suite):
+        raise TaskError(f"{source}: suite {suite!r} must be lowercase kebab-case, 1-32 chars")
     prompt = _require(raw, "prompt", str, source)
     if not prompt.strip():
         raise TaskError(f"{source}: prompt must not be empty")
@@ -181,16 +206,20 @@ def task_from_dict(raw: dict, source: str = "<dict>") -> Task:
     budget_raw = _require(raw, "budget", dict, source)
     budget = Budget(
         steps=_positive_int(budget_raw.get("steps", 40), f"{source}: budget.steps"),
-        max_cost_usd=_number(
+        max_cost_usd=_nonnegative_number(
             budget_raw.get("max_cost_usd", 0.05), f"{source}: budget.max_cost_usd"
         ),
         timeout_s=_number(budget_raw.get("timeout_s", 300), f"{source}: budget.timeout_s"),
     )
-    if budget.max_cost_usd < 0 or budget.timeout_s <= 0:
-        raise TaskError(f"{source}: budget values must be positive")
+    if budget.timeout_s <= 0:
+        raise TaskError(f"{source}: budget.timeout_s must be positive")
 
     setup_raw = _require(raw, "setup", dict, source)
     env = _require(setup_raw, "env", str, f"{source}: setup")
+    if env not in registered_envs():
+        raise TaskError(
+            f"{source}: unknown environment {env!r}; registered: {registered_envs()}"
+        )
     config = setup_raw.get("config", {})
     if not isinstance(config, dict):
         raise TaskError(f"{source}: setup.config must be a mapping")

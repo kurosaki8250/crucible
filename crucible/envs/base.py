@@ -46,6 +46,10 @@ def register_env(name: str, factory: type) -> None:
     _REGISTRY[name] = factory
 
 
+def registered_envs() -> list[str]:
+    return sorted(_REGISTRY)
+
+
 def make_env(name: str) -> Env:
     if name not in _REGISTRY:
         raise EnvError(f"unknown environment {name!r}; registered: {sorted(_REGISTRY)}")
