@@ -18,6 +18,7 @@ import subprocess
 import time
 import uuid
 from dataclasses import dataclass
+from functools import lru_cache
 
 from crucible.agents import agent_identity, make_agent
 from crucible.backends import ProviderError, make_backend
@@ -97,6 +98,7 @@ def _build_backend(name: str, model: str):
     raise TrialError("harness", f"unknown backend {name!r}")
 
 
+@lru_cache(maxsize=1)
 def _git_state() -> dict:
     def run(*args: str) -> str | None:
         try:
@@ -111,11 +113,10 @@ def _git_state() -> dict:
             return None
 
     sha = run("rev-parse", "HEAD")
+    if not sha:
+        return {"sha": None, "dirty": None}
     status = run("status", "--porcelain")
-    return {
-        "sha": sha or None,
-        "dirty": bool(status) if status is not None else None,
-    }
+    return {"sha": sha, "dirty": bool(status) if status is not None else None}
 
 
 def _usage(agent, steps: list[dict], started: float, settings: Settings, spec: TrialSpec) -> dict:
@@ -274,6 +275,7 @@ def score_trial(
         "steps": len(trajectory.get("steps", [])),
         "final_state": trajectory.get("final_state", {}),
         "judge": judge_record(task),
+        "git": _git_state(),
         "created": utc_now(),
         "trajectory": trajectory,
     }
@@ -317,6 +319,7 @@ def error_trial(
         "final_state": {},
         "judge": None,
         "error": {"kind": error.kind, "message": str(error)},
+        "git": _git_state(),
         "created": utc_now(),
     }
 

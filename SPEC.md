@@ -14,7 +14,7 @@ tags:
 
 > An agent eval harness with a public leaderboard: define a task in YAML, point it at any model or agent, get a reproducible score.
 
-**Status:** ✅ v1.1.0 built (milestones 1–3 + Phase 0 hardening); milestones 4–8 not started
+**Status:** ✅ v1.1.1 built (milestones 1–3 + Phase 0 hardening); milestones 4–8 not started
 **Estimate:** v1 (milestones 1–3) in ~8 evenings; full scope ~3–4 weeks of evenings
 **Stack:** Python 3.10+, SQLite, stdlib HTTP (Flask planned for milestone 5)
 **Source:** [kurosaki8250/crucible](https://github.com/kurosaki8250/crucible)

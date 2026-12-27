@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.1.1 — 2026-12-27
+
+Small follow-up release closing the last two Crucible items from
+`github-project-fixes.md` (P2.1 and the optional P2.4 backend coverage):
+
+- **Result-level git provenance (P2.1).** Both `score_trial` and `error_trial`
+  now embed `"git": _git_state()` (SHA + dirty flag) in each result JSON, so
+  the README claim is literally true and every result is self-contained.
+  Outside a git checkout, `_git_state()` returns `{"sha": null, "dirty": null}`
+  instead of a misleading `dirty: false`.
+- **Ollama mocked HTTP test (P2.4).** Verifies `/api/chat` payload, options,
+  remaining-deadline timeout clamp, token/model capture, and fatal 404
+  classification without a live Ollama server.
+- 2 new tests (81 offline tests total); README/SPEC/version bumped to 1.1.1.
+
 ## v1.1.0 — 2026-12-27
 
 Phase 0 correctness, packaging and CI hardening. No benchmark semantics changed

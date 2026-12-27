@@ -8,13 +8,21 @@ from dataclasses import replace
 import pytest
 
 from crucible.agents.react import SYSTEM_PROMPT, ReActAgent
+from crucible.backends import ollama as ollama_backend
 from crucible.backends import openai as openai_backend
 from crucible.cli import main
 from crucible.config import DEFAULT_MODEL_PRICES, get_settings
 from crucible.envs.base import EnvError
 from crucible.envs.vend import Request, VendEnv
 from crucible.report.render import render_markdown
-from crucible.runner import TrialError, TrialSpec, generation_key, rescore, run_grid
+from crucible.runner import (
+    TrialError,
+    TrialSpec,
+    _git_state,
+    generation_key,
+    rescore,
+    run_grid,
+)
 from crucible.scoring.aggregate import bootstrap_ci, paired_difference
 from crucible.store import Store
 from crucible.tasks.loader import load_all, load_suite
@@ -227,6 +235,51 @@ def test_openai_reasoning_payload_and_fatal_errors(monkeypatch):
     assert exc.value.fatal is True
 
 
+def test_ollama_payload_and_fatal_errors(monkeypatch):
+    backend = ollama_backend.OllamaBackend(model="llama3.1")
+    captured = {}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {
+                    "message": {"content": '{"action": "finish", "args": {}}'},
+                    "model": "llama3.1:8b",
+                    "prompt_eval_count": 11,
+                    "eval_count": 4,
+                }
+            ).encode()
+
+    def fake_urlopen(request, timeout=None):
+        captured["url"] = request.full_url
+        captured["body"] = json.loads(request.data.decode())
+        captured["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr(ollama_backend.urllib.request, "urlopen", fake_urlopen)
+    completion = backend.complete([{"role": "user", "content": "hi"}], temperature=0.3, timeout_s=7)
+    assert captured["url"] == "http://localhost:11434/api/chat"
+    assert captured["body"]["stream"] is False
+    assert captured["body"]["options"]["temperature"] == 0.3
+    assert captured["timeout"] == 7
+    assert backend.last_model == "llama3.1:8b"
+    assert (completion.prompt_tokens, completion.completion_tokens) == (11, 4)
+
+    def fake_http_error(request, timeout=None):
+        raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(ollama_backend.urllib.request, "urlopen", fake_http_error)
+    with pytest.raises(ollama_backend.ProviderError) as exc:
+        backend.complete([{"role": "user", "content": "hi"}])
+    assert exc.value.fatal is True
+
+
 def test_unknown_env_is_recorded_as_error_trial(settings):
     original = load_suite(settings.tasks_dir, "vend")[0]
     bad = replace(original, setup=replace(original.setup, env="does-not-exist"))
@@ -267,6 +320,24 @@ def test_result_integrity_and_rescore_run_filter(settings, vend_tasks):
     with pytest.raises(TrialError, match="no recorded results"):
         rescore(settings, run_id="does-not-exist")
     assert len(list((settings.results_dir).glob("*.json"))) == before
+
+
+def test_results_embed_git_state(settings, vend_tasks):
+    run_id = run_grid(settings, [vend_tasks[0]], agents=["react"], backend="offline", seeds=[0])
+    results = Store(settings).results_for_run(run_id)
+    expected = _git_state()
+    assert len(results) == 1
+    assert results[0]["git"] == expected
+    assert set(results[0]["git"]) == {"sha", "dirty"}
+
+    bad = replace(
+        vend_tasks[0],
+        setup=replace(vend_tasks[0].setup, env="does-not-exist"),
+    )
+    error_run = run_grid(settings, [bad], agents=["react"], backend="offline", seeds=[0])
+    errored = Store(settings).results_for_run(error_run)
+    assert errored[0]["status"] == "error"
+    assert errored[0]["git"] == expected
 
 
 def test_report_comparisons_and_error_notes(settings, vend_tasks):

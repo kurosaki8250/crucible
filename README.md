@@ -6,7 +6,7 @@
 An agent eval harness: define a task in YAML, point it at any model or agent,
 get a reproducible score.
 
-This repository is **v1.1.0** — milestones 1–3 of [`SPEC.md`](SPEC.md) plus the
+This repository is **v1.1.1** — milestones 1–3 of [`SPEC.md`](SPEC.md) plus the
 Phase 0 correctness, packaging and CI hardening. It runs end to end offline,
 with a real ReAct loop, content-addressed caching, two-stage generate/score and
 a non-editable wheel that ships all task YAMLs. No API key is required to run
@@ -82,7 +82,7 @@ $env:CRUCIBLE_MODEL_PRICES = '{"llama3.1": [0.0002, 0.0002]}'
 | 1. Schema, loader, checks, offline backend, 10 vend tasks | done | scripted solution passes 10/10; `do-nothing` passes 0/10 |
 | 2. Runner, store, cache, `run`/`score`/`replay`, markdown report | done | a second identical run makes zero model calls |
 | 3. ReAct agent, OpenAI and Ollama backends, cost and latency | done | one scored table with score, CI, cost and latency |
-| 0. Correctness, packaging, CI hardening (v1.1.0) | done | finite-number validation, atomic writes, wheel data, ruff/mypy/pytest CI |
+| 0. Correctness, packaging, CI hardening (v1.1.0–1.1.1) | done | finite-number validation, atomic writes, wheel data, ruff/mypy/pytest CI |
 
 Not built yet, by design: the ACE adapter (milestone 4), leaderboard/API
 (milestone 5), RAG/tool-use suites (milestone 7), and the LLM judge (deferred;
@@ -179,8 +179,8 @@ exact.
 Results are written atomically to `.crucible/results/<trial_id>.json` and embed
 their trajectory, `trajectory_sha256`, full check outcomes, budget status,
 cost/latency, provider-reported model, pricing status, parse-failure count, and
-the run's git SHA + dirty flag. SQLite (`.crucible/crucible.db`, WAL mode) is
-only an index. Error-trial IDs are deterministic functions of the cache key,
+the `git` SHA + dirty flag at scoring time. SQLite (`.crucible/crucible.db`, WAL
+mode) is only an index. Error-trial IDs are deterministic functions of the cache key,
 error kind and step count, never of an error message string.
 
 **Bump `VendEnv.version` whenever simulator behaviour changes.** It is part of
@@ -213,7 +213,7 @@ were scored and any spend on errored trials.
 .\.venv\Scripts\python.exe -m mypy crucible
 ```
 
-79 offline tests cover schema rejection, env determinism and accounting,
+81 offline tests cover schema rejection, env determinism and accounting,
 check semantics, cache and re-score behaviour, provider-error classification,
 pricing modes, simulated HTTP requests, integrity fields, CLI error handling,
 and the 10-of-10 / 0-of-10 milestone gate. CI runs these on Python 3.10–3.13,
